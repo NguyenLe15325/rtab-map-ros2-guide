@@ -13,26 +13,25 @@ repo and consumed here — no code dependency, only data files.
 
 ```
 stereo_vision_tutorial/              ← Calibration & tuning (standalone)
-├── 00_test_cameras.py               Run scripts 00–06 on the Pi to calibrate
-├── 01_capture_calibration.py        your stereo cameras and tune depth params.
-├── 02_calibrate_single.py
-├── 03_calibrate_stereo.py    ──→  calibration_data/stereo_params.npz  ──┐
-├── 04_verify_rectification.py                                           │
-├── 05_tune_depth.py          ──→  sgbm_params.json                     │
-├── 06_live_depth.py                                                     │
-└── stereo_utils.py                                                      │
-                                                                         │
-rtab-map-ros2-guide/                 ← SLAM & mapping (this repo)        │
-├── docker-compose.yml                                                   │
-├── scripts/                                                             │
-│   ├── stereo_capture.py        Reads stereo_params.npz  ←─────────────┘
+├── 03_calibrate_stereo.py    ──→  calibration_data/stereo_params.npz
+├── 05_tune_depth.py          ──→  depth_params.json
+└── ...                              (scripts 00–06, stereo_utils.py)
+
+        User copies stereo_params.npz into this repo:
+        cp .../calibration_data/stereo_params.npz calibration/
+
+rtab-map-ros2-guide/                 ← SLAM & mapping (this repo)
+├── calibration/
+│   └── stereo_params.npz        ← Paste calibration here (one-time)
+├── docker-compose.yml
+├── scripts/
+│   ├── stereo_capture.py        Reads from calibration/
 │   ├── frame_sender.py          HOST: captures + streams stereo frames
 │   └── ros2_bridge.py           DOCKER: publishes to ROS 2 topics
 └── README.md
 ```
 
-**The only shared artifact is `stereo_params.npz`** — the calibration output file.
-Each repo is independently versioned and can be modified without affecting the other.
+**No code dependency between repos.** You copy one file (`stereo_params.npz`) and you're done.
 
 ---
 
@@ -50,12 +49,12 @@ Each repo is independently versioned and can be modified without affecting the o
 
 ## First-Time Setup
 
-### 1. Ensure calibration is done
+### 1. Copy calibration data
 
 ```bash
-# In the stereo_vision_tutorial repo, you should have:
-ls ~/Documents/stereo_vision_tutorial/calibration_data/stereo_params.npz
-# If this file doesn't exist, run scripts 00-03 in that repo first.
+# Copy from stereo_vision_tutorial (run scripts 00-03 there first if needed)
+cp ~/Documents/stereo_vision_tutorial/calibration_data/stereo_params.npz \
+   ~/Documents/rtab-map-ros2-guide/calibration/
 ```
 
 ### 2. Start Docker container
@@ -93,7 +92,7 @@ python3 scripts/frame_sender.py
 
 > Wait until: `Waiting for Docker container to connect on port 9999...`
 >
-> By default it looks for calibration at `../stereo_vision_tutorial/calibration_data/stereo_params.npz`.
+> Reads calibration from `calibration/stereo_params.npz` by default.
 > Override with: `python3 scripts/frame_sender.py --calib /path/to/stereo_params.npz`
 
 ### Terminal 2 — ROS 2 Bridge (DOCKER)
@@ -165,14 +164,70 @@ Find your Pi's IP: `hostname -I`
 
 ---
 
-## Offline Map Viewing
+## Offline Map Viewing (Windows)
 
-1. Stop RTAB-Map (`Ctrl+C` in Terminal 3)
-2. Copy: `scp nguyen@pi.local:~/rtabmap_docker/map_data/rtabmap.db .`
-3. Open with [rtabmap-databaseViewer](https://github.com/introlab/rtabmap/releases)
-4. **Edit → Download all clouds → OK**
+After a mapping session, the 3D map is saved as `rtabmap.db` inside Docker.
+You can transfer it to a Windows PC for full 3D visualization and export.
 
-> **Note:** Use `rtabmap-databaseViewer.exe`, NOT `RTABMap.exe`
+### Step 1 — Install RTAB-Map on Windows
+
+1. Go to [RTAB-Map Releases](https://github.com/introlab/rtabmap/releases)
+2. Download the latest **Windows installer** (e.g., `rtabmap-X.X.X-win64.exe`)
+3. Run the installer with default settings
+4. After installation, you'll find two executables:
+   - `rtabmap.exe` — full SLAM app (not needed here)
+   - **`rtabmap-databaseViewer.exe`** — this is what you want
+
+> **Important:** Use `rtabmap-databaseViewer.exe`, NOT `rtabmap.exe`.
+> If you get a `kinect20.dll not found` error, just click OK — it's harmless
+> (it only affects Kinect cameras which we don't use).
+
+### Step 2 — Transfer the database from Pi to Windows
+
+**Option A: SCP (if you have SSH access)**
+```powershell
+# Run this in Windows PowerShell or Command Prompt
+scp nguyen@pi.local:~/Documents/rtab-map-ros2-guide/map_data/rtabmap.db C:\Users\YourName\Desktop\
+```
+
+**Option B: USB drive**
+```bash
+# On the Pi
+cp ~/Documents/rtab-map-ros2-guide/map_data/rtabmap.db /media/nguyen/USB_DRIVE/
+```
+
+**Option C: Network share / file manager**
+- The database is at: `~/Documents/rtab-map-ros2-guide/map_data/rtabmap.db`
+- Copy it however you prefer (SMB, email, cloud drive, etc.)
+
+### Step 3 — View the 3D map
+
+1. Open **`rtabmap-databaseViewer.exe`**
+2. **File → Open database** → select your `rtabmap.db`
+3. Click **Yes** when asked about loading parameters
+4. **Edit → Download all clouds** → click **OK** (keep defaults)
+5. Wait a few seconds — your 3D point cloud will appear!
+
+### Step 4 — Navigate the 3D view
+
+| Control | Action |
+|---------|--------|
+| **Left-click drag** | Rotate the view |
+| **Right-click drag** | Pan |
+| **Scroll wheel** | Zoom in/out |
+| **Edit → Download all clouds** | Re-render with different settings |
+| **Edit → Export clouds** | Save as `.ply` or `.pcd` for other 3D tools |
+
+### Optional: Export for other tools
+
+You can export the point cloud for use in Blender, MeshLab, CloudCompare, etc.:
+
+1. **Edit → Export clouds (PLY)**
+2. Choose a save location
+3. Open the `.ply` file in your preferred 3D application
+
+> **Tip:** Larger `rtabmap.db` files = more detail. Walk slowly around more of
+> the room to capture a bigger, denser map. A typical room scan produces 5-20 MB.
 
 ---
 
@@ -255,13 +310,13 @@ ros2 launch rtabmap_launch rtabmap.launch.py \
 
 | Problem | Solution |
 |---------|----------|
-| `container is not running` | `cd ~/rtabmap_docker && docker compose up -d` |
+| `container is not running` | `docker compose up -d` |
 | `Did not receive data since 5 seconds` | Topic name mismatch. Ensure you're using stereo mode launch |
 | `Odom: quality=0` every frame | Bad lighting, featureless scene, or moving too fast |
 | Occasional `quality=0` | Normal. Slow down, it auto-recovers |
 | `kinect20.dll not found` (Windows) | Use `rtabmap-databaseViewer.exe`, NOT `RTABMap.exe` |
 | Foxglove won't connect | Verify Pi IP, check port 8765, use **Foxglove WebSocket** (not Rosbridge) |
-| `stereo_params.npz not found` | Run calibration scripts 00-03 in `stereo_vision_tutorial` first |
+| `stereo_params.npz not found` | Copy it: `cp .../calibration_data/stereo_params.npz calibration/` |
 
 ---
 

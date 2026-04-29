@@ -26,11 +26,9 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from stereo_capture import RectifiedStereoCapture
 
-# Default calibration path — points to the sibling tutorial repo's output
-DEFAULT_CALIB = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "..", "stereo_vision_tutorial", "calibration_data", "stereo_params.npz"
-)
+# Default calibration path — inside this repo's calibration/ folder
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_CALIB = os.path.join(REPO_ROOT, "calibration", "stereo_params.npz")
 
 
 def main():
