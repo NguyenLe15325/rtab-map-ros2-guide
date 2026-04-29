@@ -1,0 +1,11 @@
+# Docker persistent data
+map_data/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# OS
+.DS_Store
+Thumbs.db
