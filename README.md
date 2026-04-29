@@ -1,10 +1,38 @@
 # RTAB-Map 3D SLAM on Raspberry Pi 5
 
 Real-time 3D mapping using RTAB-Map with dual CSI stereo cameras on a Raspberry Pi 5.
-RTAB-Map runs inside a Docker container (Ubuntu 24.04 / ROS 2 Jazzy) while cameras
-are driven natively on the host via `picamera2`.
 
-![Architecture](docs/architecture.png)
+RTAB-Map runs inside a Docker container (Ubuntu 24.04 / ROS 2 Jazzy) while cameras
+are driven natively on the host via `picamera2`. Calibration data is produced by the
+sibling [`stereo_vision_tutorial`](https://github.com/YOUR_USERNAME/stereo_vision_tutorial)
+repo and consumed here — no code dependency, only data files.
+
+---
+
+## How the Two Repos Work Together
+
+```
+stereo_vision_tutorial/              ← Calibration & tuning (standalone)
+├── 00_test_cameras.py               Run scripts 00–06 on the Pi to calibrate
+├── 01_capture_calibration.py        your stereo cameras and tune depth params.
+├── 02_calibrate_single.py
+├── 03_calibrate_stereo.py    ──→  calibration_data/stereo_params.npz  ──┐
+├── 04_verify_rectification.py                                           │
+├── 05_tune_depth.py          ──→  sgbm_params.json                     │
+├── 06_live_depth.py                                                     │
+└── stereo_utils.py                                                      │
+                                                                         │
+rtab-map-ros2-guide/                 ← SLAM & mapping (this repo)        │
+├── docker-compose.yml                                                   │
+├── scripts/                                                             │
+│   ├── stereo_capture.py        Reads stereo_params.npz  ←─────────────┘
+│   ├── frame_sender.py          HOST: captures + streams stereo frames
+│   └── ros2_bridge.py           DOCKER: publishes to ROS 2 topics
+└── README.md
+```
+
+**The only shared artifact is `stereo_params.npz`** — the calibration output file.
+Each repo is independently versioned and can be modified without affecting the other.
 
 ---
 
@@ -13,76 +41,87 @@ are driven natively on the host via `picamera2`.
 | Component | Details |
 |-----------|---------|
 | **Hardware** | Raspberry Pi 5 + 2× OV5647 CSI cameras |
-| **Host OS** | Raspberry Pi OS (Bookworm/Trixie) |
-| **Docker** | Must be installed on the Pi |
-| **Calibration** | Completed stereo calibration from [`stereo_vision_tutorial`](../stereo_vision_tutorial/) |
-| **Windows PC** | For real-time visualization (Foxglove Studio) and offline map viewing |
-
-### Sibling Repo Dependency
-
-This repo depends on [`stereo_vision_tutorial`](../stereo_vision_tutorial/) being located
-in the same parent directory:
-
-```
-~/Documents/
-├── stereo_vision_tutorial/    ← Camera capture, calibration, depth (dependency)
-│   ├── stereo_utils.py
-│   ├── calibration_data/
-│   │   └── stereo_params.npz
-│   └── ...
-└── rtab-map-ros2-guide/       ← This repo (SLAM, Docker, visualization)
-    ├── docker-compose.yml
-    ├── scripts/
-    │   ├── 07a_frame_sender.py
-    │   └── 07b_ros2_bridge.py
-    └── ...
-```
+| **Host OS** | Raspberry Pi OS (Bookworm) |
+| **Docker** | Installed on the Pi (`sudo apt install docker.io docker-compose`) |
+| **Calibration** | Completed steps 00–03 in [`stereo_vision_tutorial`](../stereo_vision_tutorial/) |
+| **Windows PC** | For Foxglove Studio (real-time) or RTAB-Map Database Viewer (offline) |
 
 ---
 
-## Quick Start
+## First-Time Setup
 
-### 1. First-Time Setup (run once)
+### 1. Ensure calibration is done
 
 ```bash
-# Clone both repos side by side
-cd ~/Documents
-git clone <stereo_vision_tutorial_url>
-git clone <rtab-map-ros2-guide_url>
+# In the stereo_vision_tutorial repo, you should have:
+ls ~/Documents/stereo_vision_tutorial/calibration_data/stereo_params.npz
+# If this file doesn't exist, run scripts 00-03 in that repo first.
+```
 
-# Start the Docker container
-cd rtab-map-ros2-guide
+### 2. Start Docker container
+
+```bash
+cd ~/Documents/rtab-map-ros2-guide
 docker compose up -d
+```
 
-# Install Foxglove Bridge inside Docker (for real-time visualization)
+### 3. Install Foxglove Bridge (one-time, for real-time visualization)
+
+```bash
 sudo docker exec rtabmap_jazzy bash -c \
   "apt update && apt install -y ros-jazzy-foxglove-bridge"
 ```
 
-### 2. Run SLAM (every time)
+### 4. Copy scripts into Docker's shared volume
 
-You need **4 terminals**. Run each command one line at a time.
-
-#### Terminal 1 — Camera Sender (HOST)
 ```bash
-cd ~/Documents/stereo_vision_tutorial
-python3 07a_frame_sender.py
+sudo cp -r scripts/ ~/rtabmap_docker/map_data/slam_scripts/
 ```
-> Wait until: `Waiting for Docker container to connect on port 9999...`
 
-#### Terminal 2 — ROS 2 Bridge (DOCKER)
+---
+
+## Running SLAM
+
+You need **4 terminals**. Run each command **one line at a time**.
+
+### Terminal 1 — Frame Sender (HOST)
+
+```bash
+cd ~/Documents/rtab-map-ros2-guide
+python3 scripts/frame_sender.py
+```
+
+> Wait until: `Waiting for Docker container to connect on port 9999...`
+>
+> By default it looks for calibration at `../stereo_vision_tutorial/calibration_data/stereo_params.npz`.
+> Override with: `python3 scripts/frame_sender.py --calib /path/to/stereo_params.npz`
+
+### Terminal 2 — ROS 2 Bridge (DOCKER)
+
 ```bash
 sudo docker exec -it rtabmap_jazzy bash
-source /opt/ros/jazzy/setup.bash
-cd /root/.ros/stereo_vision_tutorial
-python3 07b_ros2_bridge.py
 ```
+```bash
+source /opt/ros/jazzy/setup.bash
+```
+```bash
+cd /root/.ros/slam_scripts
+```
+```bash
+python3 ros2_bridge.py
+```
+
 > Wait until: `Stereo Bridge started!`
 
-#### Terminal 3 — RTAB-Map SLAM (DOCKER)
+### Terminal 3 — RTAB-Map (DOCKER)
+
 ```bash
 sudo docker exec -it rtabmap_jazzy bash
+```
+```bash
 source /opt/ros/jazzy/setup.bash
+```
+```bash
 ros2 launch rtabmap_launch rtabmap.launch.py \
     stereo:=true \
     left_image_topic:=/stereo/left/image_rect \
@@ -96,82 +135,92 @@ ros2 launch rtabmap_launch rtabmap.launch.py \
     rviz:=false \
     rtabmap_viz:=false
 ```
-> When working correctly: silence (no warnings). Occasional `Odom: quality=20+` lines are good.
 
-#### Terminal 4 — Foxglove Bridge (DOCKER)
+> When working: silence (no warnings). Occasional `Odom: quality=20+` is great.
+> Remove `--delete_db_on_start` to continue building on a previous map.
+
+### Terminal 4 — Foxglove Bridge (DOCKER)
+
 ```bash
 sudo docker exec -it rtabmap_jazzy bash
+```
+```bash
 source /opt/ros/jazzy/setup.bash
+```
+```bash
 ros2 launch foxglove_bridge foxglove_bridge_launch.xml port:=8765
 ```
 
-### 3. View Real-Time Map (Windows PC)
+---
 
-1. Install [Foxglove Studio](https://foxglove.dev/download) on Windows
-2. Open it → **Open connection** → **Foxglove WebSocket**
-3. Enter `ws://<pi-ip>:8765` (e.g., `ws://192.168.1.6:8765`)
-4. Add panels:
-   - **3D panel** → enable `/rtabmap/cloud_map` in Topics sidebar
-   - **Image panel** → set topic to `/stereo/left/image_rect`
+## Real-Time Visualization (Foxglove Studio)
 
-### 4. View Offline Map (Windows PC)
+1. Install [Foxglove Studio](https://foxglove.dev/download) on your Windows PC
+2. **Open connection** → **Foxglove WebSocket** → `ws://<pi-ip>:8765`
+3. Add panels:
+   - **3D panel** → enable `/rtabmap/cloud_map` in the Topics sidebar
+   - **Image panel** → topic: `/stereo/left/image_rect`
+
+Find your Pi's IP: `hostname -I`
+
+---
+
+## Offline Map Viewing
 
 1. Stop RTAB-Map (`Ctrl+C` in Terminal 3)
-2. Copy the database: `scp nguyen@pi.local:~/rtabmap_docker/map_data/rtabmap.db .`
-3. Open with `rtabmap-databaseViewer.exe` (download from [RTAB-Map releases](https://github.com/introlab/rtabmap/releases))
-4. File → Open database → select `rtabmap.db`
-5. Edit → Download all clouds → OK
+2. Copy: `scp nguyen@pi.local:~/rtabmap_docker/map_data/rtabmap.db .`
+3. Open with [rtabmap-databaseViewer](https://github.com/introlab/rtabmap/releases)
+4. **Edit → Download all clouds → OK**
+
+> **Note:** Use `rtabmap-databaseViewer.exe`, NOT `RTABMap.exe`
 
 ---
 
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────────────────┐
-│  HOST (Raspberry Pi OS)                                 │
-│                                                         │
-│  picamera2 → stereo_utils.py → rectified L/R images    │
-│                    │                                    │
-│           07a_frame_sender.py                           │
-│                    │ TCP :9999                           │
-├────────────────────┼────────────────────────────────────┤
-│  DOCKER (Ubuntu 24.04 / ROS 2 Jazzy)                   │
-│                    │                                    │
-│           07b_ros2_bridge.py                            │
-│                    │ ROS 2 Topics                        │
-│                    ▼                                    │
-│  ┌──────────────────────────────────┐                   │
-│  │ RTAB-Map (stereo mode)          │                   │
-│  │  stereo_odometry → rtabmap      │                   │
-│  │  → /rtabmap/cloud_map           │                   │
-│  │  → /rtabmap/map                 │                   │
-│  │  → rtabmap.db                   │                   │
-│  └──────────────────────────────────┘                   │
-│                    │                                    │
-│           foxglove_bridge :8765                          │
-│                    │ WebSocket                           │
-├────────────────────┼────────────────────────────────────┤
-│  WINDOWS PC                                             │
-│           Foxglove Studio ← ws://pi-ip:8765             │
-│           or rtabmap-databaseViewer ← rtabmap.db        │
-└─────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────┐
+│  HOST (Raspberry Pi OS)                                     │
+│                                                             │
+│  picamera2 → stereo_capture.py → rectified L/R images      │
+│                      │                                      │
+│             frame_sender.py (TCP :9999)                     │
+├──────────────────────┼──────────────────────────────────────┤
+│  DOCKER (Ubuntu 24.04 / ROS 2 Jazzy)                       │
+│                      │                                      │
+│             ros2_bridge.py                                  │
+│                      │ ROS 2 Topics                         │
+│                      ▼                                      │
+│  ┌────────────────────────────────────┐                     │
+│  │ RTAB-Map (stereo mode)            │                     │
+│  │  stereo_odometry → rtabmap        │                     │
+│  │  → /rtabmap/cloud_map             │                     │
+│  │  → rtabmap.db                     │                     │
+│  └────────────────────────────────────┘                     │
+│                      │                                      │
+│             foxglove_bridge (:8765)                          │
+├──────────────────────┼──────────────────────────────────────┤
+│  WINDOWS PC                                                 │
+│             Foxglove Studio  ← ws://pi-ip:8765              │
+│             or database viewer ← rtabmap.db                 │
+└─────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## RTAB-Map Parameters Reference
+## RTAB-Map Parameters
 
 | Parameter | Default | Recommended | Effect |
 |-----------|---------|-------------|--------|
-| `Kp/MaxFeatures` | 500 | 500 | Max visual features per frame |
-| `Vis/MinInliers` | 20 | 10 | Min geometric inliers for odometry (lower = more tolerant) |
+| `Kp/MaxFeatures` | 500 | 500 | Max visual features extracted per frame |
+| `Vis/MinInliers` | 20 | 10 | Min geometric inliers for odometry (lower = tolerant) |
 | `Vis/FeatureType` | 6 | 2 | Feature detector (2=ORB, fast on ARM) |
 | `Kp/DetectorStrategy` | 6 | 2 | Keypoint detector (2=ORB) |
-| `Rtabmap/TimeThr` | 0 | 700 | Max processing time per frame (ms) |
-| `Mem/ImagePreDecimation` | 1 | 1-2 | Downscale factor before feature extraction |
-| `Grid/CellSize` | 0.05 | 0.02 | Voxel size for point cloud (smaller = denser) |
+| `Rtabmap/TimeThr` | 0 | 700 | Max ms per frame before offloading to long-term memory |
+| `Mem/ImagePreDecimation` | 1 | 1 | Downscale factor (2 = half-res, faster but sparser) |
+| `Grid/CellSize` | 0.05 | 0.02 | Point cloud voxel size (smaller = denser map) |
 
-### Denser Point Cloud Launch Command
+### Dense Point Cloud Launch
 
 ```bash
 ros2 launch rtabmap_launch rtabmap.launch.py \
@@ -180,30 +229,25 @@ ros2 launch rtabmap_launch rtabmap.launch.py \
     right_image_topic:=/stereo/right/image_rect \
     left_camera_info_topic:=/stereo/left/camera_info \
     right_camera_info_topic:=/stereo/right/camera_info \
-    frame_id:=base_link \
-    approx_sync:=true \
-    qos:=1 \
+    frame_id:=base_link approx_sync:=true qos:=1 \
     rtabmap_args:="--delete_db_on_start \
         --Kp/MaxFeatures 500 \
         --Vis/MinInliers 10 \
         --Mem/ImagePreDecimation 1 \
-        --Grid/CellSize 0.02 \
-        --Grid/MaxGroundHeight 0.01" \
-    rviz:=false \
-    rtabmap_viz:=false
+        --Grid/CellSize 0.02" \
+    rviz:=false rtabmap_viz:=false
 ```
 
 ---
 
 ## Tips for Better Maps
 
-- **Hold still for 5 seconds** when RTAB-Map first starts
-- **Walk slowly** — the cameras run at ~7 FPS, fast turns cause tracking loss
-- **Good lighting** — feature detection needs well-lit scenes
+- **Hold still 5 seconds** when starting — let RTAB-Map lock onto the scene
+- **Walk slowly** — cameras run at ~7 FPS, fast turns cause tracking loss
+- **Good lighting** — brighter = more features detected
 - **Textured surfaces** — bookshelves, posters, furniture. Avoid blank walls
-- **Close range** — stereo depth is most accurate at 0.5-2m
-- **Loop back** — revisit your starting point for loop closure correction
-- **Occasional `quality=0`** — normal, just slow down. The system recovers automatically.
+- **0.5–2m range** — stereo depth is most accurate up close
+- **Loop closure** — walk back to your starting point to correct drift
 
 ---
 
@@ -212,26 +256,12 @@ ros2 launch rtabmap_launch rtabmap.launch.py \
 | Problem | Solution |
 |---------|----------|
 | `container is not running` | `cd ~/rtabmap_docker && docker compose up -d` |
-| `Did not receive data since 5 seconds` | Check topic names match. Ensure Terminals 1+2 are running first |
-| `Odom: quality=0` on every frame | Bad lighting, featureless scene, or moving too fast |
-| `quality=0` then recovery | Normal — RTAB-Map auto-recovers after brief tracking loss |
-| `kinect20.dll not found` (Windows) | Use `rtabmap-databaseViewer.exe`, not `RTABMap.exe` |
-| Foxglove won't connect | Verify Pi IP with `hostname -I`, check port 8765 is open |
-
----
-
-## File Structure
-
-```
-rtab-map-ros2-guide/
-├── README.md                  ← This file
-├── docker-compose.yml         ← Docker container config
-├── scripts/
-│   ├── 07a_frame_sender.py   ← HOST: captures + streams stereo frames over TCP
-│   └── 07b_ros2_bridge.py    ← DOCKER: receives frames, publishes to ROS 2
-└── docs/
-    └── architecture.png
-```
+| `Did not receive data since 5 seconds` | Topic name mismatch. Ensure you're using stereo mode launch |
+| `Odom: quality=0` every frame | Bad lighting, featureless scene, or moving too fast |
+| Occasional `quality=0` | Normal. Slow down, it auto-recovers |
+| `kinect20.dll not found` (Windows) | Use `rtabmap-databaseViewer.exe`, NOT `RTABMap.exe` |
+| Foxglove won't connect | Verify Pi IP, check port 8765, use **Foxglove WebSocket** (not Rosbridge) |
+| `stereo_params.npz not found` | Run calibration scripts 00-03 in `stereo_vision_tutorial` first |
 
 ---
 

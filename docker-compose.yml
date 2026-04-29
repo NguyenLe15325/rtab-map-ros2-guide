@@ -6,11 +6,11 @@ services:
     # Share host network so ROS 2 topics and TCP :9999 are accessible
     network_mode: "host"
 
-    # Access to /dev for hardware (cameras, GPU)
+    # Access to /dev for hardware
     privileged: true
 
     volumes:
-      # Map data persists across container restarts
+      # Map data + scripts persist across container restarts
       - ./map_data:/root/.ros
 
     # Keep the container alive in the background
